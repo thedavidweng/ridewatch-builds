@@ -29,3 +29,5 @@ jobs:
         uses: jdx/jactionlint@72c00452809bcca05b8bc12acdcf15dd7a9c1c5e # v2.6.0
         with:
           profile: default
+      - name: Test release automation
+        run: python3 -B -m unittest discover -s scripts -p 'test_*.py'

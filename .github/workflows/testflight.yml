@@ -1,0 +1,44 @@
+name: Internal TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full commit SHA on the private source repository main branch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signed-ios
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    if: github.repository == 'thedavidweng/ridewatch-builds' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: ios-signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install public build tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install xcodegen openssl@3
+      - name: Sign and upload to Internal TestFlight
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_APPSTORE_APP_PROFILE_BASE64: ${{ secrets.IOS_APPSTORE_APP_PROFILE_BASE64 }}
+          IOS_APPSTORE_WIDGET_PROFILE_BASE64: ${{ secrets.IOS_APPSTORE_WIDGET_PROFILE_BASE64 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
+        run: python3 scripts/testflight.py
