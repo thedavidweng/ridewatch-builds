@@ -14,7 +14,7 @@ import tempfile
 import time
 from urllib.request import Request, urlopen
 
-from source import checkout
+from source import SourceCheckoutError, checkout
 
 
 TEAM = 'NCFNX3LJ83'
@@ -196,6 +196,7 @@ def main():
             try:
                 phase = 'private source checkout'
                 source = checkout(work, sha, settings['SOURCE_DEPLOY_KEY'], env, run)
+                phase = 'private iOS project configuration'
                 ios = source / 'apps/ios'
                 config = json.loads(run(['ruby', '-rpsych', '-rjson', '-e',
                                          'puts JSON.generate(Psych.safe_load(File.read(ARGV[0]), aliases: true))',
@@ -317,6 +318,9 @@ def main():
                         return 0
                     time.sleep(30)
                 raise RuntimeError('App Store Connect processing did not finish by the deadline')
+            except SourceCheckoutError as error:
+                print(f'::error::Private source checkout failed during {error}. No private logs or build artifacts were published.')
+                return 1
             except Exception:
                 print(f'::error::Private TestFlight workflow failed during {phase}. No private logs or build artifacts were published.')
                 return 1
