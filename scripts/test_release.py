@@ -38,7 +38,7 @@ class TestRelease(TestCase):
             b'-----BEGIN CERTIFICATE-----\nY2VydDI=\n-----END CERTIFICATE-----\n'
         ), [b'cert1', b'cert2'])
 
-    def test_signing_p12_selects_the_certificate_matching_the_private_key(self):
+    def test_signing_p12_reads_legacy_archives_and_selects_the_matching_certificate(self):
         private_key = b'-----BEGIN PRIVATE KEY-----\ndGVzdA==\n-----END PRIVATE KEY-----\n'
         issuer = b'-----BEGIN CERTIFICATE-----\naXNzdWVy\n-----END CERTIFICATE-----\n'
         leaf = b'-----BEGIN CERTIFICATE-----\nbGVhZg==\n-----END CERTIFICATE-----\n'
@@ -46,6 +46,8 @@ class TestRelease(TestCase):
         with TemporaryDirectory() as directory:
             work = Path(directory)
             output, cert = signing_p12(run, 'openssl', work, b'test p12', {}, 'import password', 'source password')
+            self.assertEqual(run.call_args_list[0].args[0],
+                             ['openssl', 'pkcs12', '-legacy', '-noenc', '-passin', 'env:P12_INPUT_PASSWORD'])
             self.assertEqual(output, work / 'signing.p12')
             self.assertEqual(cert, b'leaf')
             self.assertEqual((work / 'distribution.pem').read_bytes(), leaf)
