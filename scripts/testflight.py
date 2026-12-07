@@ -76,8 +76,9 @@ class Connect:
         def part(data):
             return encode(json.dumps(data, separators=(',', ':')).encode())
 
+        now = int(time.time())
         message = part({'alg': 'ES256', 'kid': self.key_id, 'typ': 'JWT'}) + b'.' + part({
-            'iss': self.issuer, 'aud': 'appstoreconnect-v1', 'exp': int(time.time()) + 600})
+            'iss': self.issuer, 'aud': 'appstoreconnect-v1', 'iat': now, 'exp': now + 600})
         der = self.run([self.openssl, 'dgst', '-sha256', '-sign', str(self.key)],
                        capture=True, input=message)
         require(der[0] == 0x30 and der[1] == len(der) - 2)

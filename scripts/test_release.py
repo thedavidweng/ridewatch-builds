@@ -1,6 +1,8 @@
+from base64 import urlsafe_b64decode
 from datetime import datetime
+import json
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from testflight import APP, GROUP, TEAM, WIDGET, Connect, confirmed_build, next_build, validate_profile
 
@@ -10,6 +12,16 @@ def build(state, number='3'):
 
 
 class TestRelease(TestCase):
+    def test_token_includes_issue_time_and_expires_ten_minutes_later(self):
+        sign = Mock(return_value=bytes.fromhex('3006020101020102'))
+        asc = Connect(sign, 'openssl', 'test-key', 'test-key-id', 'test-issuer')
+        with patch('testflight.time.time', return_value=1_800_000_000.75):
+            token = asc.token()
+        payload = token.split('.')[1]
+        self.assertEqual(json.loads(urlsafe_b64decode(payload + '=' * (-len(payload) % 4))), {
+            'iss': 'test-issuer', 'aud': 'appstoreconnect-v1', 'iat': 1_800_000_000, 'exp': 1_800_000_600,
+        })
+
     def test_build_number_is_above_all_existing_builds_and_source_floor(self):
         self.assertEqual(next_build([build('VALID', '1'), build('PROCESSING', '3.1')], '2'), '4')
         self.assertEqual(next_build([], '2'), '3')
