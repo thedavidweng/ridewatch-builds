@@ -125,7 +125,7 @@ class Connect:
 
 
 def signing_p12(run, openssl, work, source_p12, env, password, original_password):
-    pem = run([openssl, 'pkcs12', '-noenc', '-passin', 'env:P12_INPUT_PASSWORD'],
+    pem = run([openssl, 'pkcs12', '-legacy', '-noenc', '-passin', 'env:P12_INPUT_PASSWORD'],
               capture=True, input=source_p12, custom_env=dict(env, P12_INPUT_PASSWORD=original_password))
     private_key, = re.findall(rb'-----BEGIN PRIVATE KEY-----.*?-----END PRIVATE KEY-----', pem, re.S)
     public_key = run([openssl, 'pkey', '-pubout'], capture=True, input=private_key + b'\n')
@@ -226,11 +226,12 @@ def main():
                 run(['security', 'create-keychain', '-p', password, keychain])
                 run(['security', 'set-keychain-settings', '-lut', '3600', keychain])
                 run(['security', 'unlock-keychain', '-p', password, keychain])
-                phase = 'distribution PKCS#12 normalization and import'
+                phase = 'distribution PKCS#12 normalization'
                 p12, distribution_cert = signing_p12(
                     run, openssl, work,
                     base64.b64decode(''.join(settings['IOS_CERTIFICATE_P12_BASE64'].split()), validate=True),
                     env, password, settings['IOS_CERTIFICATE_PASSWORD'])
+                phase = 'macOS signing keychain import'
                 run(['security', 'import', str(p12), '-f', 'pkcs12', '-k', keychain, '-P', password,
                      '-T', '/usr/bin/codesign', '-T', '/usr/bin/security'])
                 p12.unlink()
