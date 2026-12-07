@@ -140,7 +140,8 @@ def signing_p12(run, openssl, work, source_p12, env, password, original_password
          '-keypbe', 'PBE-SHA1-3DES', '-certpbe', 'PBE-SHA1-3DES', '-macalg', 'sha1',
          '-passout', 'env:P12_IMPORT_PASSWORD'], input=private_key + b'\n',
         custom_env=dict(env, P12_IMPORT_PASSWORD=password))
-    return output
+    leaf, = pem_certificates(certificate)
+    return output, leaf
 
 
 def verify_product(run, app, profiles, version, build, google, scheme):
@@ -217,27 +218,32 @@ def main():
                 build = next_build(asc.builds(), base['CURRENT_PROJECT_VERSION'])
                 internal_group = asc.internal_group()
 
-                phase = 'distribution identity and profile validation'
+                phase = 'temporary signing keychain setup'
                 password = os.urandom(32).hex()
                 search_list = shlex.split(run(['security', 'list-keychains', '-d', 'user'], capture=True).decode())
                 keychain = str(work / 'signing.keychain-db')
                 run(['security', 'create-keychain', '-p', password, keychain])
                 run(['security', 'set-keychain-settings', '-lut', '3600', keychain])
                 run(['security', 'unlock-keychain', '-p', password, keychain])
-                p12 = signing_p12(run, openssl, work,
-                                  base64.b64decode(''.join(settings['IOS_CERTIFICATE_P12_BASE64'].split()), validate=True),
-                                  env, password, settings['IOS_CERTIFICATE_PASSWORD'])
+                phase = 'distribution PKCS#12 normalization and import'
+                p12, distribution_cert = signing_p12(
+                    run, openssl, work,
+                    base64.b64decode(''.join(settings['IOS_CERTIFICATE_P12_BASE64'].split()), validate=True),
+                    env, password, settings['IOS_CERTIFICATE_PASSWORD'])
                 run(['security', 'import', str(p12), '-f', 'pkcs12', '-k', keychain, '-P', password,
                      '-T', '/usr/bin/codesign', '-T', '/usr/bin/security'])
                 p12.unlink()
-                distribution_cert, = pem_certificates(
-                    run(['security', 'find-certificate', '-a', '-p', keychain], capture=True))
+                phase = 'distribution certificate and trust chain readback'
+                imported = pem_certificates(run(['security', 'find-certificate', '-a', '-p', keychain], capture=True))
+                require(distribution_cert in imported)
                 wwdr = work / 'AppleWWDRCAG3.cer'
                 run(['curl', '--fail', '--silent', '--show-error', '--max-time', '30',
                      'https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer', '-o', str(wwdr)])
                 chain = pem_certificates(run(['security', 'find-certificate', '-a', '-p'], capture=True))
-                if wwdr.read_bytes() not in chain:
+                intermediate = wwdr.read_bytes()
+                if intermediate not in imported and intermediate not in chain:
                     run(['security', 'import', str(wwdr), '-k', keychain])
+                phase = 'Apple Distribution identity and App Store Connect certificate verification'
                 run(['security', 'set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:',
                      '-s', '-k', password, keychain])
                 run(['security', 'list-keychains', '-d', 'user', '-s', keychain, *search_list])
@@ -252,6 +258,7 @@ def main():
                 profiles = {}
                 now = datetime.now(timezone.utc).replace(tzinfo=None)
                 for bundle, (target, secret) in PROFILES.items():
+                    phase = f'{target} App Store profile validation and installation'
                     raw = base64.b64decode(''.join(settings[secret].split()), validate=True)
                     profile = plistlib.loads(run(['security', 'cms', '-D', '-i', '/dev/stdin'], capture=True, input=raw))
                     require(distribution_cert in validate_profile(profile, bundle, now))

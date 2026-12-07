@@ -1,10 +1,14 @@
 from base64 import urlsafe_b64decode
 from datetime import datetime
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from testflight import APP, GROUP, TEAM, WIDGET, Connect, confirmed_build, next_build, pem_certificates, validate_profile
+from testflight import (
+    APP, GROUP, TEAM, WIDGET, Connect, confirmed_build, next_build, pem_certificates, signing_p12, validate_profile,
+)
 
 
 def build(state, number='3'):
@@ -33,6 +37,18 @@ class TestRelease(TestCase):
             b'-----BEGIN CERTIFICATE-----\nY2Vy\ndDE=\n-----END CERTIFICATE-----\n'
             b'-----BEGIN CERTIFICATE-----\nY2VydDI=\n-----END CERTIFICATE-----\n'
         ), [b'cert1', b'cert2'])
+
+    def test_signing_p12_selects_the_certificate_matching_the_private_key(self):
+        private_key = b'-----BEGIN PRIVATE KEY-----\ndGVzdA==\n-----END PRIVATE KEY-----\n'
+        issuer = b'-----BEGIN CERTIFICATE-----\naXNzdWVy\n-----END CERTIFICATE-----\n'
+        leaf = b'-----BEGIN CERTIFICATE-----\nbGVhZg==\n-----END CERTIFICATE-----\n'
+        run = Mock(side_effect=[private_key + issuer + leaf, b'leaf key', b'issuer key', b'leaf key', b''])
+        with TemporaryDirectory() as directory:
+            work = Path(directory)
+            output, cert = signing_p12(run, 'openssl', work, b'test p12', {}, 'import password', 'source password')
+            self.assertEqual(output, work / 'signing.p12')
+            self.assertEqual(cert, b'leaf')
+            self.assertEqual((work / 'distribution.pem').read_bytes(), leaf)
 
     def test_profiles_check_entitlements_expiration_and_distribution_type(self):
         now = datetime(2026, 1, 1)
