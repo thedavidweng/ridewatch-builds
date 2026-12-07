@@ -2,7 +2,6 @@
 """Sign a reviewed private main commit and upload it only to Internal TestFlight."""
 import base64
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -37,8 +36,9 @@ def require(condition):
         raise RuntimeError('Verification failed')
 
 
-def fingerprint(der):
-    return hashlib.sha1(der).hexdigest().upper()
+def pem_certificates(pem):
+    return [base64.b64decode(b''.join(body.split()), validate=True) for body in
+            re.findall(rb'-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----', pem, re.S)]
 
 
 def next_build(builds, floor):
@@ -61,7 +61,7 @@ def validate_profile(profile, bundle, now):
     e = profile['Entitlements']
     require(e.get('beta-reports-active') and not profile.get('ProvisionedDevices')
             and not profile.get('ProvisionsAllDevices') and permissions_match(e, bundle))
-    return {fingerprint(cert) for cert in profile['DeveloperCertificates']}
+    return set(profile['DeveloperCertificates'])
 
 
 class Connect:
@@ -230,11 +230,13 @@ def main():
                 run(['security', 'import', str(p12), '-f', 'pkcs12', '-k', keychain, '-P', password,
                      '-T', '/usr/bin/codesign', '-T', '/usr/bin/security'])
                 p12.unlink()
+                distribution_cert, = pem_certificates(
+                    run(['security', 'find-certificate', '-a', '-p', keychain], capture=True))
                 wwdr = work / 'AppleWWDRCAG3.cer'
                 run(['curl', '--fail', '--silent', '--show-error', '--max-time', '30',
                      'https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer', '-o', str(wwdr)])
-                chain = run(['security', 'find-certificate', '-a', '-Z'], capture=True)
-                if fingerprint(wwdr.read_bytes()).encode() not in chain:
+                chain = pem_certificates(run(['security', 'find-certificate', '-a', '-p'], capture=True))
+                if wwdr.read_bytes() not in chain:
                     run(['security', 'import', str(wwdr), '-k', keychain])
                 run(['security', 'set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:',
                      '-s', '-k', password, keychain])
@@ -243,7 +245,7 @@ def main():
                 identity, = re.findall(rb'([0-9A-F]{40}) "Apple Distribution: [^"]+\(' + TEAM.encode() + rb'\)"', identities)
                 identity = identity.decode()
                 certs = asc.list('/v1/certificates?limit=100')
-                require(any(fingerprint(base64.b64decode(c['attributes']['certificateContent'])) == identity for c in certs))
+                require(any(base64.b64decode(c['attributes']['certificateContent']) == distribution_cert for c in certs))
 
                 profile_dir = Path.home() / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
                 profile_dir.mkdir(parents=True, exist_ok=True)
@@ -252,7 +254,7 @@ def main():
                 for bundle, (target, secret) in PROFILES.items():
                     raw = base64.b64decode(''.join(settings[secret].split()), validate=True)
                     profile = plistlib.loads(run(['security', 'cms', '-D', '-i', '/dev/stdin'], capture=True, input=raw))
-                    require(identity in validate_profile(profile, bundle, now))
+                    require(distribution_cert in validate_profile(profile, bundle, now))
                     uuid = profiles[bundle] = profile['UUID']
                     dest = profile_dir / f'{uuid}.mobileprovision'
                     require(not dest.exists())

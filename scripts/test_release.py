@@ -4,7 +4,7 @@ import json
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from testflight import APP, GROUP, TEAM, WIDGET, Connect, confirmed_build, next_build, validate_profile
+from testflight import APP, GROUP, TEAM, WIDGET, Connect, confirmed_build, next_build, pem_certificates, validate_profile
 
 
 def build(state, number='3'):
@@ -28,6 +28,12 @@ class TestRelease(TestCase):
         with self.assertRaises(RuntimeError):
             next_build([build('VALID', 'unknown')], '2')
 
+    def test_pem_certificates_decodes_each_certificate_to_der(self):
+        self.assertEqual(pem_certificates(
+            b'-----BEGIN CERTIFICATE-----\nY2Vy\ndDE=\n-----END CERTIFICATE-----\n'
+            b'-----BEGIN CERTIFICATE-----\nY2VydDI=\n-----END CERTIFICATE-----\n'
+        ), [b'cert1', b'cert2'])
+
     def test_profiles_check_entitlements_expiration_and_distribution_type(self):
         now = datetime(2026, 1, 1)
         for bundle in (APP, WIDGET):
@@ -38,7 +44,7 @@ class TestRelease(TestCase):
                     e.update({'aps-environment': 'production', 'com.apple.developer.applesignin': ['Default']})
                 profile = {'TeamIdentifier': [TEAM], 'UUID': '7949497c-fd0f-4254-b168-b3a01631d16d',
                            'ExpirationDate': datetime(2027, 1, 1), 'Entitlements': e, 'DeveloperCertificates': [b'cert']}
-                self.assertEqual(len(validate_profile(profile, bundle, now)), 1)
+                self.assertEqual(validate_profile(profile, bundle, now), {b'cert'})
                 for invalid in ({**profile, 'ProvisionedDevices': ['device']},
                                 {**profile, 'ExpirationDate': now},
                                 {**profile, 'Entitlements': {**e, 'com.apple.security.application-groups': []}}):
